@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDU PICO Assistant</title>
+<style>
+  :root {
+    --bg: #f7f7f8; --panel: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --user: #e8eefc; --accent: #2f6fed; --ok: #1a7f37; --bad: #c62828;
+    --sense: #2f6fed; --think: #7c4dff; --act: #e8710a; --check: #1a7f37; --err: #c62828;
+    --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17181b; --panel: #212226; --text: #e8e8ea; --muted: #9aa0a6; --line: #34363c;
+            --user: #2a3350; --accent: #7aa2ff; --ok: #4cc26a; --bad: #ff6b6b;
+            --sense: #7aa2ff; --think: #b39dff; --act: #ffa552; --check: #4cc26a; --err: #ff6b6b;
+            --shadow: none; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line);
+           background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted);
+           white-space: nowrap; }
+  .badge.sim { color: var(--act); border-color: var(--act); }
+  .badge.hw { color: var(--ok); border-color: var(--ok); }
+  button { font: inherit; cursor: pointer; }
+  .ghost { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
+  .ghost:hover { border-color: var(--accent); }
+  main { flex: 1; overflow-y: auto; }
+  .thread { max-width: 780px; margin: 0 auto; padding: 24px 18px 8px; }
+  .empty { text-align: center; color: var(--muted); margin-top: 12vh; }
+  .empty h2 { color: var(--text); font-size: 24px; margin: 0 0 6px; font-weight: 650; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; }
+  .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; color: var(--text);
+          box-shadow: var(--shadow); }
+  .chip:hover { border-color: var(--accent); }
+  .msg { margin: 18px 0; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; }
+  .user .bubble { background: var(--user); border-bottom-right-radius: 4px; }
+  .assistant { flex-direction: column; }
+  .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .steps { border-left: 2px solid var(--line); margin: 4px 0 8px 6px; padding-left: 14px; }
+  .step { margin: 8px 0; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 1px 7px; border-radius: 6px;
+         color: #fff; margin-right: 6px; vertical-align: 1px; }
+  .tag.SENSE { background: var(--sense); } .tag.THINK, .tag.PLAN { background: var(--think); }
+  .tag.ACT { background: var(--act); } .tag.CHECK, .tag.VERIFY { background: var(--check); }
+  .tag.VERIFY.fail { background: var(--bad); } .tag.ERROR { background: var(--err); }
+  .step .t { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .step .txt { font-size: 13.5px; }
+  .step img { display: block; max-width: 260px; border-radius: 8px; margin-top: 6px; border: 1px solid var(--line); cursor: zoom-in; }
+  .answer { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; white-space: pre-wrap;
+            box-shadow: var(--shadow); }
+  .answer.stopped { border-color: var(--act); }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .typing { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  .typing::after { content: '…'; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  footer { padding: 10px 18px 16px; }
+  .composer { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; background: var(--panel);
+              border: 1px solid var(--line); border-radius: 16px; padding: 8px 8px 8px 14px; box-shadow: var(--shadow); }
+  .composer:focus-within { border-color: var(--accent); }
+  textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit;
+             max-height: 160px; padding: 6px 0; }
+  #send { border: 0; border-radius: 10px; padding: 8px 14px; background: var(--accent); color: #fff; font-weight: 600; }
+  #send.stop { background: var(--bad); }
+  #send:disabled { opacity: .45; cursor: default; }
+  .hint { max-width: 780px; margin: 6px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
+  dialog { border: 0; border-radius: 12px; padding: 0; background: #000; max-width: 94vw; }
+  dialog img { display: block; max-width: 94vw; max-height: 88vh; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog.status { background: var(--panel); color: var(--text); }
+  .statusBox { padding: 14px 18px; min-width: 360px; max-height: 80vh; overflow: auto; }
+  .statusBox h3 { margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; font-size: 16px; }
+  #statusTable { border-collapse: collapse; font-size: 13.5px; }
+  #statusTable th { text-align: left; font-weight: 500; color: var(--muted); padding: 3px 14px 3px 0; white-space: nowrap; }
+  #statusTable td { font-family: ui-monospace, Consolas, monospace; padding: 3px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>EDU PICO Assistant</h1>
+  <div class="badges" id="badges"></div>
+  <button class="ghost" id="resetBtn" title="Board back to its starting state (LEDs, fan, sound, USB power, screen, servos) and a fresh chat">Reset</button>
+  <button class="ghost" id="newBtn" title="Clear the conversation and the agent's memory of it">New chat</button>
+  <button class="ghost" id="camBtn" title="Live readings of every sensor and output">Board status</button>
+</header>
+<main id="scroll">
+  <div class="thread" id="thread"></div>
+  <template id="emptyTpl">
+    <div class="empty" id="empty">
+      <h2>What should the board do?</h2>
+      <div>Ask anything the Cytron EDU PICO V2 can sense or do. The agent reads its sensors, decides, controls the parts and checks the result.</div>
+      <div class="chips">
+        <button class="chip">Can you turn on the light? It's dark in here.</button>
+        <button class="chip">How hot and humid is it in here?</button>
+        <button class="chip">Play a happy sound and show "Hello!" on the screen</button>
+        <button class="chip">Which pin is the buzzer on?</button>
+        <button class="chip">Wait for me to wave at the sensor, then turn the lights green</button>
+      </div>
+    </div>
+  </template>
+</main>
+<footer>
+  <div class="composer">
+    <textarea id="input" rows="1" placeholder="Message the board… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="send">Send</button>
+  </div>
+  <div class="hint">Stop halts the agent and switches off the buzzer and motors. A hand over the proximity sensor blocks servos and motors.</div>
+</footer>
+<dialog id="viewer"><img id="viewerImg" alt=""></dialog>
+<dialog id="statusDlg" class="status"><div class="statusBox"><h3>Board status <button class="ghost" id="closeStatus">Close</button></h3>
+<table id="statusTable"></table></div></dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const thread = $('thread'), input = $('input'), send = $('send'), scroll = $('scroll');
+let lastSeq = 0, busy = false;
+const runs = {};   // run id -> {steps, typing, box}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function nearBottom() { return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160; }
+function toBottom(force) { if (force || nearBottom()) scroll.scrollTop = scroll.scrollHeight; }
+
+function setBusy(b) {
+  busy = b;
+  send.textContent = b ? 'Stop' : 'Send';
+  send.classList.toggle('stop', b);
+  send.disabled = !b && !input.value.trim();
+}
+
+function renderStatus(s) {
+  const b = $('badges'); b.innerHTML = '';
+  const mode = el('span', 'badge ' + (s.simulated ? 'sim' : 'hw'), s.simulated ? 'SIMULATOR' : 'Hardware · ' + s.pico);
+  b.append(mode, el('span', 'badge', s.model));
+  setBusy(s.busy);
+}
+
+function ensureRun(id) {
+  if (runs[id]) return runs[id];
+  const wrap = el('div', 'msg assistant');
+  wrap.append(el('div', 'who', 'EDU PICO agent'));
+  const steps = el('div', 'steps');
+  const typing = el('div', 'typing', 'Working');
+  wrap.append(steps, typing);
+  thread.append(wrap);
+  return (runs[id] = { wrap, steps, typing });
+}
+
+function openImage(src) { $('viewerImg').src = src; $('viewer').showModal(); }
+$('viewer').addEventListener('click', () => $('viewer').close());
+
+function showEmpty() {
+  thread.innerHTML = '';
+  for (const k in runs) delete runs[k];
+  thread.append($('emptyTpl').content.cloneNode(true));
+  thread.querySelectorAll('.chip').forEach(c => c.onclick = () => sendText(c.textContent));
+}
+
+function handle(ev) {
+  if (ev.type === 'reset') { showEmpty(); return; }
+  $('empty')?.remove();
+  if (ev.type === 'user') {
+    const m = el('div', 'msg user'); m.append(el('div', 'bubble', ev.text)); thread.append(m);
+    ensureRun(ev.run); toBottom(true);
+  } else if (ev.type === 'step') {
+    const r = ensureRun(ev.run), s = ev.step, row = el('div', 'step');
+    const tag = el('span', 'tag ' + s.stage + (s.failed ? ' ERROR' : ''), s.stage === 'PLAN' ? 'THINK' : s.stage);
+    row.append(tag, el('span', 'txt', s.text.replace(/\*\*/g, '')), el('span', 't', s.time));
+    if (s.image) { const img = el('img'); img.src = s.image; img.loading = 'lazy'; img.onclick = () => openImage(s.image); row.append(img); }
+    r.steps.append(row); toBottom();
+  } else if (ev.type === 'final') {
+    const r = ensureRun(ev.run); r.typing.remove();
+    const a = el('div', 'answer' + (ev.stopped ? ' stopped' : ''), ev.text); r.wrap.append(a);
+    if (ev.folder) r.wrap.append(el('div', 'meta', 'Evidence: ' + ev.folder));
+    toBottom();
+  }
+}
+
+async function poll() {
+  while (true) {
+    try {
+      const res = await fetch('/api/events?after=' + lastSeq);
+      const data = await res.json();
+      for (const ev of data.events) { handle(ev); lastSeq = ev.seq; }
+      renderStatus(data.status);
+    } catch (e) { await new Promise(r => setTimeout(r, 2000)); }
+  }
+}
+
+async function sendText(text) {
+  text = text.trim(); if (!text || busy) return;
+  input.value = ''; autosize(); setBusy(true);
+  const res = await fetch('/api/send', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) });
+  if (res.status === 409) { alert('The pointer is still busy with the previous instruction.'); }
+}
+
+send.onclick = () => busy ? fetch('/api/stop', { method: 'POST', body: '{}' }) : sendText(input.value);
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(input.value); } });
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; send.disabled = !busy && !input.value.trim(); }
+input.addEventListener('input', autosize);
+$('resetBtn').onclick = async () => {
+  const b = $('resetBtn'); b.disabled = true; b.textContent = 'Resetting…';
+  try {
+    const res = await fetch('/api/reset', { method: 'POST', body: '{}' });
+    if (res.status === 409) alert('Wait until the current task finishes (or press Stop), then reset.');
+    else if (!res.ok) alert('Reset failed: ' + (await res.json()).error);
+  } finally { b.disabled = false; b.textContent = 'Reset'; }
+};
+$('newBtn').onclick = async () => {
+  const res = await fetch('/api/new', { method: 'POST', body: '{}' });
+  if (res.status === 409) alert('Wait until the current task finishes (or press Stop).');
+};
+$('camBtn').onclick = async () => {
+  const res = await fetch('/api/board');
+  const data = await res.json();
+  const t = $('statusTable'); t.innerHTML = '';
+  if (!res.ok) { t.append(el('tr', '', 'Error: ' + data.error)); }
+  for (const [k, v] of Object.entries(data)) {
+    const tr = el('tr'); tr.append(el('th', '', k.replace(/_/g, ' ')), el('td', '', JSON.stringify(v))); t.append(tr);
+  }
+  $('statusDlg').showModal();
+};
+$('statusDlg').addEventListener('click', (e) => { if (e.target.id === 'statusDlg' || e.target.id === 'closeStatus') $('statusDlg').close(); });
+
+fetch('/api/status').then(r => r.json()).then(renderStatus);
+showEmpty(); setBusy(false); input.focus(); poll();
+</script>
+</body>
+</html>
