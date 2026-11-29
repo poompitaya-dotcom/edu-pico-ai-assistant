@@ -101,6 +101,15 @@ class ChatState:
                 self.busy = False
                 self.cond.notify_all()
 
+    def stop(self):
+        """Stop button: halt the agent and switch buzzer and motors off now, not at its next step.
+
+        Does not take hw_lock (the running agent holds it); the board link has its own lock,
+        so this waits at most for the command currently on the wire.
+        """
+        self.stop_event.set()
+        self.board.request('STOP_ALL')
+
     def reset_board(self):
         """Back to the starting state (for recording test runs); the USB connection stays open."""
         with self.hw_lock:
@@ -176,7 +185,10 @@ def make_handler(state):
                 run_id = state.start(text)
                 return self._send(200, {'run': run_id}) if run_id else self._send(409, {'error': 'busy'})
             if url.path == '/api/stop':
-                state.stop_event.set()
+                try:
+                    state.stop()
+                except Exception as exc:
+                    return self._send(500, {'error': str(exc)})
                 return self._send(200, {'ok': True})
             if url.path == '/api/reset':
                 if state.busy:

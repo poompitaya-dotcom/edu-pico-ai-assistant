@@ -55,6 +55,8 @@ def _row(e):
     if s == 'ERROR':
         return 'ERROR', e['error']
     if s == 'END':
+        if 'movements' not in e:        # board-assistant run
+            return 'END', f"agent report: {e['agent_report']} | actions {e.get('actions')}, fault {e.get('fault')}"
         return 'END', (f"agent report: {e['agent_report']} | movements {e['movements']}, fault {e['fault']}, "
                        f"unchecked movement {e['unchecked_movement']}")
     return s, json.dumps({k: v for k, v in e.items() if k not in ('time', 'stage')})
@@ -72,19 +74,39 @@ def write_report(folder=None):
             n += 1
             detail = str(row[1]).replace('|', '\\|').replace('\n', ' ')
             lines.append(f"| {n} | {e['time'][11:23]} | {row[0]} | {detail} |")
-    verifies = [e for e in entries if e['stage'] == 'VERIFY']
-    moves = [e for e in entries if e['stage'] == 'ACT']
-    lines += ['', '## Metrics (from verification records)', '',
-              f'- Movements executed: {len(moves)}',
-              f'- Verifications: ' + (', '.join(f"{v.get('target', v.get('color'))} {v['absolute_error_deg']}° "
-                                               f"{'pass' if v['aligned'] else 'fail'}" for v in verifies) or 'none'),
-              '- Error after each move (from CHECK observations): ' + _errors_after_moves(entries),
-              '', 'Task success must be judged against the original instruction (correct target(s), correct order, '
-              'final error within tolerance); the agent report alone is not evidence.']
+    # Board-assistant ACT entries name a board command; meter-pointer ones do not.
+    if any('command' in e for e in entries if e['stage'] in ('SENSE', 'CHECK', 'ACT')):
+        lines += _board_metrics(entries)
+    else:
+        lines += _pointer_metrics(entries)
     out = folder / 'execution_log.md'
     out.write_text('\n'.join(lines) + '\n', encoding='utf8')
     print('Wrote', out)
     return out
+
+
+def _board_metrics(entries):
+    acts = [e for e in entries if e['stage'] == 'ACT']
+    refused = sum(1 for e in acts if e.get('error'))
+    checks = sum(1 for e in entries if e['stage'] == 'CHECK')
+    return ['', '## Metrics', '',
+            f'- Actions carried out: {len(acts) - refused}',
+            f'- Actions refused by the board: {refused}',
+            f'- Check readings after acting: {checks}',
+            '', 'Task success must be judged against the original instruction and the readings above; '
+            'the agent report alone is not evidence.']
+
+
+def _pointer_metrics(entries):
+    verifies = [e for e in entries if e['stage'] == 'VERIFY']
+    moves = [e for e in entries if e['stage'] == 'ACT']
+    return ['', '## Metrics (from verification records)', '',
+            f'- Movements executed: {len(moves)}',
+            f'- Verifications: ' + (', '.join(f"{v.get('target', v.get('color'))} {v['absolute_error_deg']}° "
+                                              f"{'pass' if v['aligned'] else 'fail'}" for v in verifies) or 'none'),
+            '- Error after each move (from CHECK observations): ' + _errors_after_moves(entries),
+            '', 'Task success must be judged against the original instruction (correct target(s), correct order, '
+            'final error within tolerance); the agent report alone is not evidence.']
 
 
 def _errors_after_moves(entries):

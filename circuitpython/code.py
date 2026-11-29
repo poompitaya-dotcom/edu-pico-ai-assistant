@@ -469,6 +469,7 @@ def handle(req):
             if g:
                 return {"gesture": g}
             service_buzzer()
+            service_motors()   # motor auto-stop and fan kick-start must not wait for us
             time.sleep(0.05)
         return {"gesture": None}
     if cmd == "WAIT_BUTTON":
@@ -480,6 +481,7 @@ def handle(req):
             if wanted in ("B", "ANY") and button_b and not button_b.value:
                 return {"button": "B"}
             service_buzzer()
+            service_motors()
             time.sleep(0.02)
         return {"button": None}
 

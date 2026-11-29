@@ -335,6 +335,10 @@ def run_board_agent(instruction, board, listener=None, stop_event=None, max_turn
                                  grove_pin, wait, stop_everything)}
     final = 'Turn limit reached; task not confirmed.'
     fault = False
+
+    def stopped():
+        return stop_event is not None and stop_event.is_set()
+
     try:
         # SENSE: the agent always starts knowing what the board is doing right now.
         start = sense('board state at start', 'READ_SENSORS', which=['outputs', 'light', 'temperature'])
@@ -347,11 +351,11 @@ def run_board_agent(instruction, board, listener=None, stop_event=None, max_turn
         llm, model_id = make_llm(list(tools.values()))
         log.write('MODEL', model=model_id)
         for _ in range(max_turns):
-            if stop_event is not None and stop_event.is_set():
-                call('STOP_ALL')
-                final = 'Stopped by the user (buzzer and motors stopped).'
+            if stopped():
                 break
             response = llm.invoke(messages)
+            if stopped():            # pressed while the model was thinking: drop its reply
+                break
             messages.append(response)
             summary = _text(response.content)
             if not response.tool_calls:
@@ -360,6 +364,8 @@ def run_board_agent(instruction, board, listener=None, stop_event=None, max_turn
             if summary:
                 log.write('PLAN', summary=summary)
             for tc in response.tool_calls:
+                if stopped():
+                    break
                 name, args = tc['name'], tc['args']
                 reason = args.get('reason', '')
                 shown = {k: v for k, v in args.items() if k != 'reason'}
@@ -385,6 +391,13 @@ def run_board_agent(instruction, board, listener=None, stop_event=None, max_turn
         final = f'Agent stopped: {exc}'
         log.write('ERROR', summary=str(exc), error=str(exc))
     finally:
+        if stopped():
+            # Again, even though the page already sent it: a tool that was running may have restarted something.
+            try:
+                call('STOP_ALL')
+                final = 'Stopped by the user (buzzer and motors stopped).'
+            except Exception as exc:
+                final = f'Stopped by the user, but the board did not confirm that buzzer and motors are off: {exc}'
         log.write('END', agent_report=final, actions=state['actions'], fault=fault)
     print('\nAgent:', final, '\nEvidence folder:', log.directory)
     return log.directory, final

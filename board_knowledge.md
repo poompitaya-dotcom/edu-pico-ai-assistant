@@ -8,7 +8,7 @@ The board is a **Cytron EDU PICO V2** carrier with a **Raspberry Pi Pico 2 W** (
 |---|---|---|---|
 | 5 × RGB LEDs (NeoPixel, WS2812) | GP14 | `set_rgb_leds`, `blink_rgb_leds`, `turn_off_rgb_leds` | Numbered 0–4. Any colour, brightness 0–1 (default 0.3). These are the board's own "lights". |
 | On-board LED of the Pico 2 W | `LED` (wireless chip) | `set_onboard_led` | Small green status LED on the Pico. |
-| Piezo buzzer | GP21 (audio left), GP20 = audio right | `play_sound`, `stop_sound` | Tones 20–10 000 Hz, max 10 s per command. The audio switch must be on **BUZZER** (not the 3.5 mm jack). |
+| Piezo buzzer | GP21 (audio left), GP20 = audio right | `play_sound`, `stop_sound` | Tones 20–10 000 Hz, max 60 s per command (plays in the background). The audio switch must be on **BUZZER** (not the 3.5 mm jack). |
 | OLED display (SSD1315, 128×64) | I2C 0x3C | `show_on_screen`, `clear_screen` | 6 lines × 21 characters. Without text it shows a status page. |
 | 4 servo ports | GP6, GP7, GP8, GP9 (ports 1–4) | `set_servo`, `release_servo` | Angle 0–180°. **Port 1 = the meter pointer** in this project. Ports 2–4 do nothing unless a servo is plugged in. |
 | **Desk fan** = DC motor 1 with a propeller | Motor 1: GP10/GP11 | `set_fan` | **Connected.** Speed 0.7–1 (low/medium/high = 0.7/0.85/1.0; below about 0.7 the propeller does not turn, tested). Each start gets a 0.3 s full-power kick. Runs up to 30 min, then turns itself off. A hand at the proximity sensor blocks starting it. |
