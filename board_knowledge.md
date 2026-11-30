@@ -18,7 +18,7 @@ The board is a **Cytron EDU PICO V2** carrier with a **Raspberry Pi Pico 2 W** (
 
 ## Devices attached by the group
 
-- **Motor 1 has a motor with a propeller attached: it is the room fan.** Use `set_fan` for anything about cooling, air, heat or a stuffy room ("it's hot in here", "turn on the fan", "I need some air"). Turn it off with `set_fan(on=false)`.
+- **Motor 1 has a motor with a propeller attached: it is the room fan.** Control it with `set_fan`; turn it off with `set_fan(on=false)`.
 
 ## Inputs and sensors (things the agent can measure)
 
