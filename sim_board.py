@@ -4,6 +4,7 @@ Room values change plausibly: turning the RGB LEDs on raises the measured light 
 like on the real board. Used by `python main.py --sim` and the offline tests.
 """
 import random
+import time
 
 COMPONENTS = ['button_a', 'button_b', 'log_switch', 'potentiometer', 'i2c', 'temp_humidity_aht20',
               'light_colour_opt4048', 'gesture_proximity_paj7620', 'oled', 'microphone', 'rgb_leds',
@@ -24,7 +25,22 @@ class SimBoard:
         self.motors = [0.0, 0.0]
         self.oled = None
         self.sound = None
+        self.sound_started = 0.0
+        self.mic_check_at = None
         self.log = []                      # every command, for tests
+
+    def _mic_check(self):
+        pending = self.mic_check_at is not None and time.monotonic() < self.mic_check_at
+        level = 54.0 if self.mic_check_at is not None and not pending else None
+        return {'pending': pending, 'level_db': level}
+
+    def _sound_level(self):
+        elapsed = time.monotonic() - self.sound_started
+        for frequency, duration in self.sound or []:
+            if elapsed < duration:
+                return 54.0 if frequency > 0 else 38.0
+            elapsed -= duration
+        return 38.0
 
     def _lux(self):
         led = sum(sum(c) for c in self.leds) / (5 * 765) * self.brightness
@@ -44,7 +60,7 @@ class SimBoard:
         if every or 'buttons' in which:
             out.update(button_a_pressed=False, button_b_pressed=False, log_switch='DISABLE')
         if every or 'sound' in which:
-            out['sound_level_db'] = 38.0
+            out['sound_level_db'] = self._sound_level()
         if every or 'outputs' in which:
             out.update(rgb_leds=self.leds, onboard_led=self.onboard, usb_relay_on=self.relay,
                        servo_angles=self.servos, motor_speeds=self.motors, fan_on=self.motors[0] != 0)
@@ -74,12 +90,28 @@ class SimBoard:
             r = {'onboard_led': self.onboard}
         elif cmd == 'BUZZER':
             self.sound = kw['notes']
+            self.sound_started = time.monotonic()
+            self.mic_check_at = None
             r = {'playing_seconds': round(sum(d for _, d in kw['notes']), 2), 'notes': len(kw['notes'])}
-        elif cmd in ('BUZZER_STOP', 'STOP_ALL', 'MOTOR_STOP', 'OLED_CLEAR'):
-            if cmd != 'OLED_CLEAR':
+            if kw.get('check_mic'):
+                delay = 0.0
+                for frequency, duration in self.sound:
+                    if frequency > 0:
+                        self.mic_check_at = self.sound_started + delay
+                        break
+                    delay += duration
+                r['mic_check'] = self._mic_check()
+        elif cmd == 'BUZZER_CHECK':
+            r = self._mic_check()
+        elif cmd in ('BUZZER_STOP', 'STOP_ALL'):
+            self.sound = None
+            self.mic_check_at = None
+            if cmd == 'STOP_ALL':
                 self.motors = [0.0, 0.0]
-            else:
-                self.oled = None
+        elif cmd == 'MOTOR_STOP':
+            self.motors = [0.0, 0.0]
+        elif cmd == 'OLED_CLEAR':
+            self.oled = None
         elif cmd == 'SERVO':
             self.servos[int(kw['port']) - 1] = max(0, min(180, float(kw['angle'])))
             r = {'servo_angles': self.servos}

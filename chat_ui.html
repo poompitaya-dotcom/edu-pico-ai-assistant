@@ -21,7 +21,7 @@
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line);
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line);
            background: var(--panel); }
   header h1 { font-size: 16px; margin: 0; font-weight: 650; }
   .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
@@ -73,6 +73,9 @@
   #send.stop { background: var(--bad); }
   #send:disabled { opacity: .45; cursor: default; }
   .hint { max-width: 780px; margin: 6px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
+  .webcam { max-width: 780px; margin: 0 auto 8px; font-size: 13px; color: var(--muted); }
+  .webcam video { display: block; width: 180px; max-height: 120px; object-fit: contain; background: #000; border-radius: 8px; }
+  #composeError { color: var(--bad); max-width: 780px; margin: 6px auto 0; font-size: 13px; }
   dialog { border: 0; border-radius: 12px; padding: 0; background: #000; max-width: 94vw; }
   dialog img { display: block; max-width: 94vw; max-height: 88vh; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
@@ -91,13 +94,14 @@
   <button class="ghost" id="resetBtn" title="Board back to its starting state (LEDs, fan, sound, USB power, screen, servos) and a fresh chat">Reset</button>
   <button class="ghost" id="newBtn" title="Clear the conversation and the agent's memory of it">New chat</button>
   <button class="ghost" id="camBtn" title="Live readings of every sensor and output">Board status</button>
+  <button class="ghost" id="webcamBtn" aria-pressed="false">Webcam</button>
 </header>
 <main id="scroll">
   <div class="thread" id="thread"></div>
   <template id="emptyTpl">
     <div class="empty" id="empty">
       <h2>What should the board do?</h2>
-      <div>Ask anything the Cytron EDU PICO V2 can sense or do. The agent reads its sensors, decides, controls the parts and checks the result.</div>
+      <div>Ask about Pico sensor readings or enable the webcam to include a view of the scene.</div>
       <div class="chips">
         <button class="chip">Can you turn on the light? It's dark in here.</button>
         <button class="chip">How hot and humid is it in here?</button>
@@ -109,10 +113,15 @@
   </template>
 </main>
 <footer>
+  <div id="webcamPanel" class="webcam" hidden>
+    <video id="webcamVideo" autoplay muted playsinline aria-label="Webcam preview"></video>
+    Each message sends one snapshot to the model while the webcam is on.
+  </div>
   <div class="composer">
-    <textarea id="input" rows="1" placeholder="Message the board… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <textarea id="input" rows="1" maxlength="500" placeholder="Message the board… (Enter to send, Shift+Enter for a new line)"></textarea>
     <button id="send">Send</button>
   </div>
+  <p id="composeError" role="alert" hidden></p>
   <div class="hint">Stop halts the agent and switches off the buzzer and motors. A hand over the proximity sensor blocks servos and motors.</div>
 </footer>
 <dialog id="viewer"><img id="viewerImg" alt=""></dialog>
@@ -122,7 +131,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const thread = $('thread'), input = $('input'), send = $('send'), scroll = $('scroll');
-let lastSeq = 0, busy = false;
+const webcamButton = $('webcamBtn'), webcamVideo = $('webcamVideo');
+let lastSeq = 0, busy = false, sending = false, webcamStream = null;
 const runs = {};   // run id -> {steps, typing, box}
 
 function el(tag, cls, text) {
@@ -138,7 +148,7 @@ function setBusy(b) {
   busy = b;
   send.textContent = b ? 'Stop' : 'Send';
   send.classList.toggle('stop', b);
-  send.disabled = !b && !input.value.trim();
+  send.disabled = sending || (!b && !input.value.trim());
 }
 
 function renderStatus(s) {
@@ -200,16 +210,92 @@ async function poll() {
   }
 }
 
+function showError(message = '') {
+  const error = $('composeError');
+  error.textContent = message;
+  error.hidden = !message;
+}
+
+function stopWebcam() {
+  webcamStream?.getTracks().forEach(track => track.stop());
+  webcamStream = null;
+  webcamVideo.srcObject = null;
+  $('webcamPanel').hidden = true;
+  webcamButton.setAttribute('aria-pressed', 'false');
+  webcamButton.textContent = 'Webcam';
+}
+
+webcamButton.onclick = async () => {
+  showError();
+  if (webcamStream) {
+    stopWebcam();
+    return;
+  }
+  webcamButton.disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Open this page at http://localhost to use the webcam.');
+    }
+    webcamStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+    });
+    const stream = webcamStream;
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (webcamStream !== stream) return;
+      stopWebcam();
+      showError('Webcam disconnected. Re-enable it to send another snapshot.');
+    });
+    webcamVideo.srcObject = stream;
+    $('webcamPanel').hidden = false;
+    webcamButton.setAttribute('aria-pressed', 'true');
+    webcamButton.textContent = 'Webcam on';
+  } catch (error) {
+    stopWebcam();
+    showError('Could not start the webcam. ' + error.message);
+  } finally {
+    webcamButton.disabled = false;
+  }
+};
+window.addEventListener('pagehide', stopWebcam);
+
+function takeSnapshot() {
+  if (webcamVideo.readyState < 2 || !webcamVideo.videoWidth || !webcamVideo.videoHeight) {
+    throw new Error('The webcam is starting. Wait for its preview, then send again.');
+  }
+  const frame = document.createElement('canvas');
+  const scale = Math.min(1, 1024 / Math.max(webcamVideo.videoWidth, webcamVideo.videoHeight));
+  frame.width = Math.max(1, Math.round(webcamVideo.videoWidth * scale));
+  frame.height = Math.max(1, Math.round(webcamVideo.videoHeight * scale));
+  frame.getContext('2d').drawImage(webcamVideo, 0, 0, frame.width, frame.height);
+  return frame.toDataURL('image/jpeg', 0.8);
+}
+
 async function sendText(text) {
-  text = text.trim(); if (!text || busy) return;
-  input.value = ''; autosize(); setBusy(true);
-  const res = await fetch('/api/send', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) });
-  if (res.status === 409) { alert('The pointer is still busy with the previous instruction.'); }
+  text = text.trim(); if (!text || busy || sending) return;
+  const draft = input.value;
+  showError();
+  sending = true;
+  setBusy(busy);
+  try {
+    const payload = { text };
+    if (webcamStream) payload.image = takeSnapshot();
+    const res = await fetch('/api/send', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+    if (!res.ok) {
+      if (res.status === 409) throw new Error('The board is busy with the previous message.');
+      throw new Error((await res.json()).error);
+    }
+    if (input.value === draft) input.value = '';
+  } catch (error) {
+    showError(error.message || 'Could not send the message.');
+  } finally {
+    sending = false;
+    autosize();
+  }
 }
 
 send.onclick = () => busy ? fetch('/api/stop', { method: 'POST', body: '{}' }) : sendText(input.value);
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(input.value); } });
-function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; send.disabled = !busy && !input.value.trim(); }
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; setBusy(busy); }
 input.addEventListener('input', autosize);
 $('resetBtn').onclick = async () => {
   const b = $('resetBtn'); b.disabled = true; b.textContent = 'Resetting…';

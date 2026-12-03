@@ -185,11 +185,11 @@ def set_servo(port, angle):
     servo_angles[port - 1] = angle
 
 
-def sound_level():
+def sound_level(samples=512):
     """Approximate loudness in dB (relative, not calibrated SPL)."""
     if mic is None:
         return None
-    buf = array.array("H", [0] * 512)
+    buf = array.array("H", [0] * samples)
     mic.record(buf, len(buf))   # warm-up: the first PDM buffer is often empty
     mic.record(buf, len(buf))
     mean = sum(buf) / len(buf)
@@ -261,6 +261,7 @@ def sensors(which=None):
 # ------------------------------------------------------------- buzzer queue
 notes = []          # [(freq, seconds)], played without blocking serial commands
 note_end = 0.0
+buzzer_mic_check = {"pending": False, "level_db": None}
 
 
 def service_buzzer():
@@ -280,6 +281,22 @@ def service_buzzer():
         buzzer.frequency = int(freq)
         buzzer.duty_cycle = 32768
     note_end = now + dur
+    if freq > 0 and buzzer_mic_check["pending"]:
+        try:
+            # Sample while PWM is driving the tone, including a short first note.
+            buzzer_mic_check["level_db"] = sound_level(256)
+        except Exception:
+            buzzer_mic_check["level_db"] = None
+        buzzer_mic_check["pending"] = False
+
+
+def stop_buzzer():
+    global notes, note_end
+    notes = []
+    note_end = 0.0
+    buzzer_mic_check["pending"] = False
+    if buzzer:
+        buzzer.duty_cycle = 0
 
 
 def service_motors():
@@ -320,10 +337,7 @@ def show():
 
 
 def stop_all():
-    global notes
-    notes = []
-    if buzzer:
-        buzzer.duty_cycle = 0
+    stop_buzzer()
     for i in (0, 1):
         if motors[i]:
             motors[i].throttle = None   # coast: both outputs low (0 would BRAKE: both high)
@@ -347,7 +361,7 @@ def pointer_state():
 
 
 def handle(req):
-    global oled_text, last_event, notes
+    global oled_text, last_event, notes, buzzer_mic_check
     cmd = req["cmd"]
 
     if cmd == "INFO":
@@ -392,13 +406,20 @@ def handle(req):
             if total > MAX_SOUND_SECONDS:
                 break
             seq.append((f, d))
+        stop_buzzer()
         notes = seq
+        buzzer_mic_check = {"pending": bool(req.get("check_mic")) and any(f > 0 for f, _ in seq),
+                            "level_db": None}
+        service_buzzer()
         last_event = "sound %.1fs" % total
-        return {"playing_seconds": round(sum(d for _, d in seq), 2), "notes": len(seq)}
+        result = {"playing_seconds": round(sum(d for _, d in seq), 2), "notes": len(seq)}
+        if req.get("check_mic"):
+            result["mic_check"] = buzzer_mic_check
+        return result
+    if cmd == "BUZZER_CHECK":
+        return dict(buzzer_mic_check)
     if cmd == "BUZZER_STOP":
-        notes = []
-        if buzzer:
-            buzzer.duty_cycle = 0
+        stop_buzzer()
         return {}
 
     if cmd in ("SERVO", "SERVO_RELEASE"):

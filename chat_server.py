@@ -8,6 +8,8 @@ the page shows every SENSE / THINK / ACT / CHECK step live, then the agent's ans
 Only the standard library is used. The server listens on 127.0.0.1 only.
 One request runs at a time; Stop stops the agent and switches off buzzer and motors.
 """
+import base64
+import binascii
 import json
 import os
 import threading
@@ -23,6 +25,23 @@ HERE = Path(__file__).resolve().parent
 PAGE = HERE / 'chat_ui.html'
 HISTORY_TURNS = 3          # earlier exchanges given to the agent as context
 STEP_STAGES = {'SENSE', 'CHECK', 'PLAN', 'THINK', 'ACT', 'ERROR'}
+MAX_REQUEST_BYTES = 1024 * 1024
+JPEG_PREFIX = 'data:image/jpeg;base64,'
+
+
+def webcam_frame(value):
+    """Accept one inline JPEG from the chat page."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.startswith(JPEG_PREFIX):
+        raise ValueError('Webcam input must be an inline JPEG.')
+    try:
+        decoded = base64.b64decode(value[len(JPEG_PREFIX):], validate=True)
+    except binascii.Error as exc:
+        raise ValueError('Invalid webcam image encoding.') from exc
+    if not decoded.startswith(b'\xff\xd8\xff') or not decoded.endswith(b'\xff\xd9'):
+        raise ValueError('Invalid webcam JPEG.')
+    return value
 
 
 class ChatState:
@@ -65,16 +84,16 @@ class ChatState:
         return on_entry
 
     # ---- running the agent ------------------------------------------------
-    def start(self, text):
+    def start(self, text, image=None):
         with self.cond:
             if self.busy:
                 return None
             self.busy = True
             self.run_count += 1
             run_id = self.run_count
-        self.stop_event.clear()
+            self.stop_event.clear()
         self.emit(type='user', run=run_id, text=text)
-        threading.Thread(target=self._run, args=(run_id, text), daemon=True).start()
+        threading.Thread(target=self._run, args=(run_id, text, image), daemon=True).start()
         return run_id
 
     def _instruction_with_context(self, text):
@@ -84,12 +103,13 @@ class ChatState:
         return ('Earlier in this chat (context only; the scene may have changed, observe again):\n'
                 + '\n'.join(lines) + f'\nNew instruction: {text}')
 
-    def _run(self, run_id, text):
+    def _run(self, run_id, text, image=None):
         final, folder = None, None
         try:
             with self.hw_lock:
                 folder, final = run_board_agent(self._instruction_with_context(text), self.board,
-                                                listener=self.listener(run_id), stop_event=self.stop_event)
+                                                listener=self.listener(run_id), stop_event=self.stop_event,
+                                                image=image)
         except Exception as exc:
             final = f'Error: {exc}'
         finally:
@@ -173,16 +193,27 @@ def make_handler(state):
 
         def do_POST(self):
             url = urlparse(self.path)
-            length = int(self.headers.get('Content-Length') or 0)
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                return self._send(400, {'error': 'Invalid request length.'})
+            if not 0 <= length <= MAX_REQUEST_BYTES:
+                return self._send(413, {'error': 'Request is too large. Try sending a new webcam frame.'})
             try:
                 data = json.loads(self.rfile.read(length) or b'{}')
             except ValueError:
                 return self._send(400, {'error': 'bad json'})
+            if not isinstance(data, dict):
+                return self._send(400, {'error': 'Expected a JSON object.'})
             if url.path == '/api/send':
                 text = str(data.get('text', '')).strip()[:500]
                 if not text:
                     return self._send(400, {'error': 'empty'})
-                run_id = state.start(text)
+                try:
+                    image = webcam_frame(data.get('image'))
+                except ValueError as exc:
+                    return self._send(400, {'error': str(exc)})
+                run_id = state.start(text, image)
                 return self._send(200, {'run': run_id}) if run_id else self._send(409, {'error': 'busy'})
             if url.path == '/api/stop':
                 try:

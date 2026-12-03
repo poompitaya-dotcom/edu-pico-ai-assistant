@@ -54,6 +54,27 @@ python main.py report        # readable log of the latest request
 - **The page:** shows every SENSE / THINK / ACT / CHECK step live. **Board status** lists every sensor reading and output state. **New chat** clears the conversation. **Reset** (for recording test runs) puts the board back to its starting state and clears the chat, without restarting anything: LEDs off at default brightness, Pico LED off, fan/motors/buzzer off, USB power off, OLED back to the status page, pointer servo at 90, servos 2–4 released. **Stop** halts the agent and switches off the buzzer and motors.
 - **Logs:** each request is logged in `logs/<timestamp>/execution.jsonl` (evidence for the report).
 
+## V3 webcam and Pico sensors
+
+Start the chat with `run_chat.bat` or use `run_chat.bat --sim` for simulated board readings.
+Open `http://localhost:8765`, select **Webcam**, grant camera permission, and wait for the preview.
+Each message you send while the webcam is on attaches one fresh snapshot from your computer's camera.
+Select **Webcam on** again to turn it off and continue chatting with the Pico.
+
+Try “What colour object am I holding, and how bright does the Pico light sensor say it is?”
+The same request includes the snapshot and board readings. The agent can also take new board
+measurements and use the existing gesture, button, Grove, and output tools during the request.
+To show a change to the camera, send another message with the webcam on.
+
+Use a model that supports both image input and tool calling, such as the example configuration's
+`gpt-5-nano`. Your configured model provider receives the snapshot as part of that turn. The local
+log records that a snapshot was attached. Microphone loudness comes from the Pico sensor.
+
+The webcam feature runs in the web chat and uses the existing whole-board firmware. The
+older meter-pointer loop in `agent.py` requires separate camera detection and calibration
+code. V3 provides scene understanding from snapshots. Calibrated pointer alignment is outside
+this version's scope.
+
 ## Firmware
 
 `circuitpython/code.py` (+ `boot.py`) goes on the `CIRCUITPY` drive. It's already loaded on the group's board.
@@ -61,6 +82,21 @@ python main.py report        # readable log of the latest request
 - Limits enforced on the board: fan (motor 1) ≤ 30 min, motor 2 ≤ 10 s, sounds ≤ 60 s, waits ≤ 15 s, LED values clamped. A hand near the proximity sensor (≥ 150) blocks servos and motors.
 - **Backwards compatible:** it still answers the meter pointer's `READ` / `MOVE` / `SET`, so the earlier meter-pointer versions of the project also work on this firmware (tested).
 - **Microphone:** it runs at 32 kHz. At 16 kHz this board's PDM microphone returns only zeros.
+
+## Buzzer playback check
+
+Every song, preset sound, and custom score automatically takes a Pico microphone reading before
+playback and checks for a rise in loudness during the first audible note. The chat shows a
+**CHECK** step and reports whether it detected sound. Playback continues in the background.
+For example, ask “I'm sleepy. Can you play Twinkle Twinkle Little Star before bed?”
+
+Set the board's audio switch to **BUZZER**. The check measures a change in loudness during playback.
+It does not identify the tune or verify every note. If the microphone is unavailable or the reading
+is inconclusive, the assistant reports that it could not confirm sound.
+
+Copy the updated `circuitpython/code.py` onto `CIRCUITPY` for the board-timed check. It samples
+during the tone even when it is short or starts after a rest. The older whole-board firmware still
+works with a USB-timed check, which may be inconclusive on short tones.
 
 ## Files
 
