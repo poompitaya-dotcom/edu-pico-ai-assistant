@@ -43,7 +43,7 @@ The board is a **Cytron EDU PICO V2** carrier with a **Raspberry Pi Pico 2 W** (
 
 ## What the agent cannot do
 
-- No camera in this version, so it cannot see where things are.
+- The board has no camera. It can see only when the user's computer webcam is on in the web chat, which attaches one snapshot to their message; without an attached image it cannot see anything.
 - It cannot tell whether a servo, motor 2 or a USB device is actually plugged in (motor 1 is known: the fan). For those it must say what it assumed.
 - It cannot measure airflow; while the fan runs, `outputs` shows `fan_on` / `fan_seconds_left`. The microphone barely hears this fan, so sound is not a reliable check.
 - No speech output (the buzzer plays tones only) and no speech recognition on the board.
